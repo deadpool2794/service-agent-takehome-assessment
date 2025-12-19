@@ -1,0 +1,486 @@
+{
+  "name": "serviceAgent",
+  "nodes": [
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineByPosition",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        -336,
+        -32
+      ],
+      "id": "82e627f8-3326-4c39-9cb0-f7b4196031a2",
+      "name": "Merge"
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "fieldsToMatchString": "city, state, country",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        384,
+        -16
+      ],
+      "id": "8f2f9682-7c2e-458f-b42f-6d143ee88937",
+      "name": "Merge1"
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "unique_locations",
+        "returnAll": true
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        -912,
+        -16
+      ],
+      "id": "9d5c4474-bfd2-442e-b309-3e77309d8845",
+      "name": "Get Locations",
+      "credentials": {
+        "supabaseApi": {
+          "id": "LZedHY36905WGwHL",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://api.openweathermap.org/data/2.5/weather?",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "={{ $json.city }},{{ $json.state }},{{ $json.country }}"
+            },
+            {
+              "name": "appid",
+              "value": "<APP_ID>"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        -608,
+        -144
+      ],
+      "id": "0d344d28-6ee5-493a-94e0-cda348ade47d",
+      "name": "OpenWeather API Call",
+      "alwaysOutputData": false,
+      "retryOnFail": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "subscriptions",
+        "returnAll": true
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        -352,
+        272
+      ],
+      "id": "33212e57-4be7-4743-a618-8d1ed76871f5",
+      "name": "Get Subscribers",
+      "credentials": {
+        "supabaseApi": {
+          "id": "LZedHY36905WGwHL",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const tempUnit = \"F\"\n\nconst months = [\"Jan\",\"Feb\",\"Mar\",\"Apr\",\"May\",\"Jun\",\"Jul\",\"Aug\",\"Sep\",\"Oct\",\"Nov\",\"Dec\"]\n\nfunction pad2(n) {\n  return String(n).padStart(2, \"0\")\n}\n\nfunction formatOffset(offsetSeconds) {\n  const sign = offsetSeconds >= 0 ? \"+\" : \"-\"\n  const abs = Math.abs(offsetSeconds)\n  const offH = pad2(Math.floor(abs / 3600))\n  const offM = pad2(Math.floor((abs % 3600) / 60))\n  return `GMT${sign}${offH}:${offM}`\n}\n\nfunction toMonthDayYearHMS(unixSeconds, offsetSeconds = 0) {\n  if (typeof unixSeconds !== \"number\") return \"N/A\"\n  const d = new Date((unixSeconds + offsetSeconds) * 1000)\n\n  const month = months[d.getUTCMonth()]\n  const day = d.getUTCDate()\n  const year = d.getUTCFullYear()\n\n  const hh = pad2(d.getUTCHours())\n  const mm = pad2(d.getUTCMinutes())\n  const ss = pad2(d.getUTCSeconds())\n\n  return `${month} ${day} ${year} ${hh}:${mm}:${ss} ${formatOffset(offsetSeconds)}`\n}\n\nfunction toHMS(unixSeconds, offsetSeconds = 0) {\n  if (typeof unixSeconds !== \"number\") return \"N/A\"\n  const d = new Date((unixSeconds + offsetSeconds) * 1000)\n  const hh = pad2(d.getUTCHours())\n  const mm = pad2(d.getUTCMinutes())\n  const ss = pad2(d.getUTCSeconds())\n  return `${hh}:${mm}:${ss} ${formatOffset(offsetSeconds)}`\n}\n\nfunction kelvinToFahr(k) {\n  if (typeof k !== \"number\") return null\n  return (k - 273.15) * 9/5 + 32\n}\n\nfunction formatTempKelvin(k) {\n  const f = kelvinToFahr(k)\n  return f === null ? \"N/A\" : `${Math.round(f)}`\n}\n\nfunction formatNumber(v, suffix = \"\") {\n  return (typeof v === \"number\") ? `${v}${suffix}` : \"N/A\"\n}\n\nfunction detectAlert({ conditionText, tempF, windKmh }) {\n  const c = (conditionText || \"\").toLowerCase()\n\n  if (/(rain|snow|drizzle|storm|thunder)/.test(c)) return \"precipitation\"\n  if (typeof tempF === \"number\" && tempF > 90) return \"heat\"\n  if (typeof tempF === \"number\" && tempF < 32) return \"frost\"\n  if (/(fog|mist|haze|smoke)/.test(c)) return \"fog\"\n  if (typeof windKmh === \"number\" && windKmh >= 50) return \"wind\"\n\n  return \"none\"\n}\n\nreturn $input.all().map(item => {\n  const rawJson = item.json\n\n  const city = rawJson.city || \"\"\n  const state = rawJson.state || \"\"\n  const country = rawJson.country || \"\"\n\n  const conditionText = [\n    rawJson.weather?.[0]?.main,\n    rawJson.weather?.[0]?.description\n  ].filter(Boolean).join(\" \")\n\n  const tzOffset = (typeof rawJson.timezone === \"number\") ? rawJson.timezone : 0\n\n  const date = rawJson.dt ?? Math.floor(Date.now() / 1000)\n  const dateText = toMonthDayYearHMS(date, tzOffset)\n\n  const main = rawJson.main ?? {}\n\n  const tMax = formatTempKelvin(main.temp_max)\n  const tMin = formatTempKelvin(main.temp_min)\n  const tFeels = formatTempKelvin(main.feels_like)\n  const currentTemp = formatTempKelvin(main.temp)\n  const humidity = formatNumber(main.humidity)\n  const pressure = formatNumber(main.pressure)\n\n  const wind = rawJson.wind ?? {}\n  const windSpeed = (typeof wind.speed === \"number\") ? Math.round(wind.speed * 3.6) : null\n\n  const sys = rawJson.sys ?? {}\n  const sunriseTime = toHMS(sys.sunrise, tzOffset)\n  const sunsetTime = toHMS(sys.sunset, tzOffset)\n\n  const currentTempF_num = kelvinToFahr(main.temp)\n\n  const alert = detectAlert({\n    conditionText,\n    tempF: currentTempF_num,\n    windKmh: windSpeed\n  })\n\n  return {\n    json: {\n      city,\n      state,\n      country,\n      alert,\n      date,\n      dateText,\n      currentTemp,\n      tempUnit,\n      conditionText,\n      humidity,\n      windSpeed,\n      tMax,\n      tMin,\n      tFeels,\n      sunriseTime,\n      sunsetTime,\n      rawJson\n    }\n  }\n})\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -128,
+        -32
+      ],
+      "id": "6a99c298-0904-49a0-9348-306b645ba3f4",
+      "name": "Weather logic and Alert Rules"
+    },
+    {
+      "parameters": {
+        "tableId": "weather_logs",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "run_at",
+              "fieldValue": "={{ $json.dateText }}"
+            },
+            {
+              "fieldId": "city",
+              "fieldValue": "={{ $json.city }}"
+            },
+            {
+              "fieldId": "temperature",
+              "fieldValue": "={{ $json.currentTemp }}"
+            },
+            {
+              "fieldId": "temperature_unit",
+              "fieldValue": "={{ $json.tempUnit }}"
+            },
+            {
+              "fieldId": "condition",
+              "fieldValue": "={{ $json.conditionText }}"
+            },
+            {
+              "fieldId": "humidity",
+              "fieldValue": "={{ $json.humidity }}"
+            },
+            {
+              "fieldId": "wind_speed",
+              "fieldValue": "={{ $json.windSpeed }}"
+            },
+            {
+              "fieldId": "alert_type",
+              "fieldValue": "={{ $json.alert }}"
+            },
+            {
+              "fieldId": "raw_response",
+              "fieldValue": "={{ $json.rawJson }}"
+            },
+            {
+              "fieldId": "state",
+              "fieldValue": "={{ $json.state }}"
+            },
+            {
+              "fieldId": "country",
+              "fieldValue": "={{ $json.country }}"
+            },
+            {
+              "fieldId": "temperature_max",
+              "fieldValue": "={{ $json.tMax }}"
+            },
+            {
+              "fieldId": "temperature_min",
+              "fieldValue": "={{ $json.tMin }}"
+            },
+            {
+              "fieldId": "temperature_feels_like",
+              "fieldValue": "={{ $json.tFeels }}"
+            },
+            {
+              "fieldId": "sunrise",
+              "fieldValue": "={{ $json.sunriseTime }}"
+            },
+            {
+              "fieldId": "sunset",
+              "fieldValue": "={{ $json.sunsetTime }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        80,
+        -32
+      ],
+      "id": "b779f01c-e841-49cd-a14e-13ac66a13caf",
+      "name": "Insert Into weather_logs table",
+      "credentials": {
+        "supabaseApi": {
+          "id": "LZedHY36905WGwHL",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.person_email }}",
+        "subject": "={{ (() => {\n  const wi = $json.weather_information || []\n\n  const seen = new Set()\n  const citiesArr = []\n\n  for (const w of wi) {\n    const city = String(w.city || \"\").trim()\n    const state = String(w.state || \"\").trim()\n    const label = [city, state].filter(Boolean).join(\", \")\n    if (!label || seen.has(label)) continue\n    seen.add(label)\n    citiesArr.push(label)\n  }\n\n  let cities = citiesArr.join(\" | \")\n  const max = 25\n  if (cities.length > max) cities = cities.slice(0, max - 3) + \"...\"\n\n  const dateVal = wi[0]?.dateText ?? wi[0]?.date ?? \"N/A\"\n  const dateStr = String(dateVal)\n  const dateShort = dateStr === \"N/A\"\n    ? \"N/A\"\n    : dateStr.split(\" \").slice(0, 3).join(\" \")\n\n  return `Daily Weather for ${cities || \"Your Cities\"} - ${dateShort}`\n})() }}\n",
+        "message": "={{ (() => {\n  const items = $json.weather_information || []\n  const person = $json.person_name || \"there\"\n  const email = $json.person_email || $json.email || \"\"\n\n  const esc = (s) => String(s ?? \"\")\n    .replaceAll(\"&\",\"&amp;\")\n    .replaceAll(\"<\",\"&lt;\")\n    .replaceAll(\">\",\"&gt;\")\n    .replaceAll('\"',\"&quot;\")\n    .replaceAll(\"'\",\"&#039;\")\n\n  const badge = (alert) => {\n    const a = (alert || \"none\").toLowerCase()\n    if (a === \"precipitation\") return { bg:\"#E0F2FE\", bd:\"#38BDF8\", fg:\"#075985\", label:\"precipitation\" }\n    if (a === \"heat\") return { bg:\"#FFE4E6\", bd:\"#FB7185\", fg:\"#9F1239\", label:\"heat\" }\n    if (a === \"frost\") return { bg:\"#DCFCE7\", bd:\"#4ADE80\", fg:\"#14532D\", label:\"frost\" }\n    if (a === \"wind\") return { bg:\"#FEF9C3\", bd:\"#FDE047\", fg:\"#713F12\", label:\"wind\" }\n    if (a === \"fog\") return { bg:\"#E2E8F0\", bd:\"#94A3B8\", fg:\"#0F172A\", label:\"fog\" }\n    return { bg:\"#EEF2FF\", bd:\"#C7D2FE\", fg:\"#1E3A8A\", label:\"none\" }\n  }\n\n  const headerCity = items.length\n    ? `${items[0].city || \"\"}${items[0].state ? \", \" + items[0].state : \"\"}`\n    : \"Your Cities\"\n\n  const headerDate = items.length ? (items[0].dateText || items[0].date || \"\") : \"\"\n\n  const card = (w) => {\n    const place = [w.city, w.state, w.country].filter(Boolean).join(\", \")\n    const b = badge(w.alert)\n\n    const maxTemp = w.maxTemp ?? w.tMax\n    const minTemp = w.minTemp ?? w.tMin\n    const feelsLikeTemp = w.feelsLikeTemp ?? w.tFeels\n    const sunrise = w.sunrise ?? w.sunriseTime\n    const sunset = w.sunset ?? w.sunsetTime\n    const dateLine = w.dateText || w.date || \"\"\n\n    return `\n      <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"border-collapse:separate;border-spacing:0;background:#0F1830;border:1px solid #22304D;border-radius:16px;\">\n        <tr>\n          <td style=\"padding:18px 18px 12px 18px;\">\n            <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"border-collapse:collapse;\">\n              <tr>\n                <td style=\"font-family:Arial,Helvetica,sans-serif;color:#E7ECFF;font-size:18px;font-weight:800;line-height:1.2;\">\n                  ${esc(place)}\n                  <div style=\"margin-top:6px;font-size:12px;color:#B7C0E6;font-weight:400;\">\n                    ${esc(dateLine)}\n                  </div>\n                </td>\n                <td align=\"right\" style=\"vertical-align:top;\">\n                  <span style=\"display:inline-block;font-family:Arial,Helvetica,sans-serif;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.4px;padding:7px 11px;border-radius:999px;background:${b.bg};border:1px solid ${b.bd};color:${b.fg};\">\n                    Alert: ${esc(b.label)}\n                  </span>\n                </td>\n              </tr>\n            </table>\n          </td>\n        </tr>\n\n        <tr>\n          <td style=\"padding:0 18px 16px 18px;\">\n            <div style=\"height:1px;background:#22304D;line-height:1px;font-size:1px;\">&nbsp;</div>\n          </td>\n        </tr>\n\n        <tr>\n          <td style=\"padding:0 18px 18px 18px;\">\n            <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"border-collapse:separate;border-spacing:12px 12px;\">\n              <tr>\n                <td width=\"50%\" valign=\"top\" style=\"background:#121F3F;border:1px solid #22304D;border-radius:14px;padding:14px;\">\n                  <div style=\"font-family:Arial,Helvetica,sans-serif;font-size:11px;color:#B7C0E6;text-transform:uppercase;letter-spacing:.4px;\">Current Temp</div>\n                  <div style=\"font-family:Arial,Helvetica,sans-serif;font-size:34px;color:#FFFFFF;font-weight:900;margin-top:6px;line-height:1;\">\n                    ${esc(w.currentTemp ?? \"N/A\")}°${esc(w.tempUnit ?? \"\")}\n                  </div>\n                </td>\n\n                <td width=\"50%\" valign=\"top\" style=\"background:#121F3F;border:1px solid #22304D;border-radius:14px;padding:14px;\">\n                  <div style=\"font-family:Arial,Helvetica,sans-serif;font-size:11px;color:#B7C0E6;text-transform:uppercase;letter-spacing:.4px;\">Condition</div>\n                  <div style=\"font-family:Arial,Helvetica,sans-serif;font-size:16px;color:#FFFFFF;font-weight:800;margin-top:10px;line-height:1.25;\">\n                    ${esc(w.conditionText ?? \"N/A\")}\n                  </div>\n                </td>\n              </tr>\n\n              <tr>\n                <td width=\"50%\" valign=\"top\" style=\"background:#121F3F;border:1px solid #22304D;border-radius:14px;padding:14px;\">\n                  <div style=\"font-family:Arial,Helvetica,sans-serif;font-size:11px;color:#B7C0E6;text-transform:uppercase;letter-spacing:.4px;\">Humidity</div>\n                  <div style=\"font-family:Arial,Helvetica,sans-serif;font-size:18px;color:#FFFFFF;font-weight:900;margin-top:10px;\">\n                    ${esc(w.humidity ?? \"N/A\")}%\n                  </div>\n                </td>\n\n                <td width=\"50%\" valign=\"top\" style=\"background:#121F3F;border:1px solid #22304D;border-radius:14px;padding:14px;\">\n                  <div style=\"font-family:Arial,Helvetica,sans-serif;font-size:11px;color:#B7C0E6;text-transform:uppercase;letter-spacing:.4px;\">Wind</div>\n                  <div style=\"font-family:Arial,Helvetica,sans-serif;font-size:18px;color:#FFFFFF;font-weight:900;margin-top:10px;\">\n                    ${esc(w.windSpeed ?? \"N/A\")} km/h\n                  </div>\n                </td>\n              </tr>\n            </table>\n\n            <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"border-collapse:separate;border-spacing:12px 12px;\">\n              <tr>\n                <td width=\"50%\" valign=\"top\" style=\"background:#121F3F;border:1px solid #22304D;border-radius:14px;padding:14px;\">\n                  <div style=\"font-family:Arial,Helvetica,sans-serif;font-size:11px;color:#B7C0E6;text-transform:uppercase;letter-spacing:.4px;\">Max Temp</div>\n                  <div style=\"font-family:Arial,Helvetica,sans-serif;font-size:18px;color:#FFFFFF;font-weight:900;margin-top:10px;\">\n                    ${esc(maxTemp ?? \"N/A\")}°${esc(w.tempUnit ?? \"\")}\n                  </div>\n                </td>\n\n                <td width=\"50%\" valign=\"top\" style=\"background:#121F3F;border:1px solid #22304D;border-radius:14px;padding:14px;\">\n                  <div style=\"font-family:Arial,Helvetica,sans-serif;font-size:11px;color:#B7C0E6;text-transform:uppercase;letter-spacing:.4px;\">Min Temp</div>\n                  <div style=\"font-family:Arial,Helvetica,sans-serif;font-size:18px;color:#FFFFFF;font-weight:900;margin-top:10px;\">\n                    ${esc(minTemp ?? \"N/A\")}°${esc(w.tempUnit ?? \"\")}\n                  </div>\n                </td>\n              </tr>\n\n              <tr>\n                <td width=\"50%\" valign=\"top\" style=\"background:#121F3F;border:1px solid #22304D;border-radius:14px;padding:14px;\">\n                  <div style=\"font-family:Arial,Helvetica,sans-serif;font-size:11px;color:#B7C0E6;text-transform:uppercase;letter-spacing:.4px;\">Feels Like</div>\n                  <div style=\"font-family:Arial,Helvetica,sans-serif;font-size:18px;color:#FFFFFF;font-weight:900;margin-top:10px;\">\n                    ${esc(feelsLikeTemp ?? \"N/A\")}°${esc(w.tempUnit ?? \"\")}\n                  </div>\n                </td>\n\n                <td width=\"50%\" valign=\"top\" style=\"background:#121F3F;border:1px solid #22304D;border-radius:14px;padding:14px;\">\n                  <div style=\"font-family:Arial,Helvetica,sans-serif;font-size:11px;color:#B7C0E6;text-transform:uppercase;letter-spacing:.4px;\">Sunrise / Sunset</div>\n                  <div style=\"font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#FFFFFF;font-weight:900;margin-top:10px;line-height:1.35;\">\n                    <div>Sunrise: ${esc(sunrise ?? \"N/A\")}</div>\n                    <div>Sunset: ${esc(sunset ?? \"N/A\")}</div>\n                  </div>\n                </td>\n              </tr>\n            </table>\n\n          </td>\n        </tr>\n      </table>\n    `\n  }\n\n  const cards = items.map(w => `\n    <tr>\n      <td style=\"padding:0 0 16px 0;\">\n        ${card(w)}\n      </td>\n    </tr>\n  `).join(\"\")\n\n  return `\n<!doctype html>\n<html>\n  <body style=\"margin:0;padding:0;background:#0B1220;\">\n    <center style=\"width:100%;background:#0B1220;\">\n      <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"border-collapse:collapse;background:#0B1220;\">\n        <tr>\n          <td align=\"center\" style=\"padding:22px 14px;\">\n            <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\"\n              style=\"border-collapse:separate;border-spacing:0;max-width:920px;background:#111B33;border:1px solid #22304D;border-radius:18px;overflow:hidden;\">\n              <tr>\n                <td style=\"padding:20px 22px;background:#4F46E5;\">\n                  <div style=\"font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#EDE9FE;letter-spacing:.5px;text-transform:uppercase;\">\n                    Daily Weather Digest\n                  </div>\n                  <div style=\"font-family:Arial,Helvetica,sans-serif;font-size:24px;color:#FFFFFF;font-weight:900;margin-top:6px;\">\n                    Hi ${esc(person)} 👋\n                  </div>\n                  <div style=\"font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#EEF2FF;margin-top:10px;line-height:1.4;\">\n                    <span style=\"display:inline-block;padding:7px 11px;border-radius:999px;background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.22);\">\n                      ${esc(headerCity)}${items.length > 1 ? ` +${items.length - 1} more` : \"\"}\n                    </span>\n                    <span style=\"margin-left:10px;opacity:.95;\">${esc(headerDate)}</span>\n                  </div>\n                </td>\n              </tr>\n\n              <tr>\n                <td style=\"padding:18px 18px 10px 18px;\">\n                  <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"border-collapse:collapse;\">\n                    ${cards}\n                  </table>\n\n                  <div style=\"font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#B7C0E6;line-height:1.5;margin-top:8px;\">\n                    Sent to <span style=\"color:#FFFFFF;font-weight:800;\">${esc(email)}</span>\n                  </div>\n\n                  \n                </td>\n              </tr>\n            </table>\n          </td>\n        </tr>\n      </table>\n    </center>\n  </body>\n</html>\n  `\n})() }}\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        816,
+        -16
+      ],
+      "id": "536e7787-5969-4214-87a0-f02789c409d1",
+      "name": "Send weather information",
+      "webhookId": "f16a008c-b08e-4da2-88ed-f74611ceb9ce",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "i9BS3fvl7Qdd2ym0",
+          "name": "Gmail account 1"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "formTitle": "Subscribe to get daily weather updates",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Name",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Email",
+              "fieldType": "email",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "City",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "State",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Country"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.3,
+      "position": [
+        -1200,
+        -352
+      ],
+      "id": "e9ef4bb4-3257-41cd-a14e-084e71a3a112",
+      "name": "Subscribe form",
+      "webhookId": "d8371c7e-c8d1-4119-b1fb-ff4bb6294649"
+    },
+    {
+      "parameters": {
+        "tableId": "subscriptions",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "name",
+              "fieldValue": "={{ $json.Name }}"
+            },
+            {
+              "fieldId": "email",
+              "fieldValue": "={{ $json.Email }}"
+            },
+            {
+              "fieldId": "city",
+              "fieldValue": "={{ $json.City }}"
+            },
+            {
+              "fieldId": "state",
+              "fieldValue": "={{ $json.State }}"
+            },
+            {
+              "fieldId": "country",
+              "fieldValue": "={{ $json.Country }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        -912,
+        -352
+      ],
+      "id": "a8a6c24c-00a7-484b-9783-da8f2aa2fa3a",
+      "name": "Insert into subscriptions",
+      "credentials": {
+        "supabaseApi": {
+          "id": "LZedHY36905WGwHL",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 9
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        -1200,
+        -16
+      ],
+      "id": "a5a07bf4-46cb-457e-b8a6-b61645b59f64",
+      "name": "Schedule Trigger"
+    },
+    {
+      "parameters": {
+        "jsCode": "const months = [\"Jan\",\"Feb\",\"Mar\",\"Apr\",\"May\",\"Jun\",\"Jul\",\"Aug\",\"Sep\",\"Oct\",\"Nov\",\"Dec\"]\n\nfunction toMonthDay(unixSeconds) {\n  if (typeof unixSeconds !== \"number\") return \"N/A\"\n  const d = new Date(unixSeconds * 1000)\n  return `${months[d.getUTCMonth()]} ${d.getUTCDate()}`\n}\n\nconst rows = $input.all().map(i => i.json)\nconst grouped = new Map()\n\nfor (const r of rows) {\n  const email = r.email || \"\"\n  const name = r.person_name || r.name || \"\"\n\n  if (!email) continue\n\n  if (!grouped.has(email)) {\n    grouped.set(email, {\n      person_name: name,\n      person_email: email,\n      weather_information: []\n    })\n  }\n\n  const wi = r.weather_information ?? {\n    city: r.city,\n    state: r.state,\n    country: r.country,\n    alert: r.alert,\n    date: r.run_at,\n    currentTemp: r.temperature,\n    tempUnit: r.temperature_unit,\n    conditionText: r.condition,\n    humidity: r.humidity,\n    windSpeed: r.wind_speed,\n    maxTemp: r.temperature_max,\n    minTemp: r.temperature_min,\n    feelsLikeTemp: r.temperature_feels_like,\n    sunrise: r.sunrise,\n    sunset: r.sunset\n  }\n\n  grouped.get(email).weather_information.push(wi)\n}\n\nreturn Array.from(grouped.values()).map(x => ({ json: x }))\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        592,
+        -16
+      ],
+      "id": "d11bb3b7-3a71-431b-8131-4253bfcd4901",
+      "name": "Merge People with their choosen cities"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "Weather logic and Alert Rules",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge1": {
+      "main": [
+        [
+          {
+            "node": "Merge People with their choosen cities",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Locations": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          },
+          {
+            "node": "OpenWeather API Call",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenWeather API Call": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Subscribers": {
+      "main": [
+        [
+          {
+            "node": "Merge1",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Weather logic and Alert Rules": {
+      "main": [
+        [
+          {
+            "node": "Insert Into weather_logs table",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send weather information": {
+      "main": [
+        []
+      ]
+    },
+    "Insert Into weather_logs table": {
+      "main": [
+        [
+          {
+            "node": "Merge1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Subscribe form": {
+      "main": [
+        [
+          {
+            "node": "Insert into subscriptions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Get Locations",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get Subscribers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge People with their choosen cities": {
+      "main": [
+        [
+          {
+            "node": "Send weather information",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "timeSavedMode": "fixed",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "versionId": "02023a6b-5d6d-4c70-b060-d4212cb92f6b",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "ba14b8ea82965c48e165f4d35c703e5cbd3e00069c23d36b62b2c61ada5cfe4b"
+  },
+  "id": "ncj5VHTHTkdoHL9B",
+  "tags": []
+}
